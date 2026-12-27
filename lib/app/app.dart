@@ -1,6 +1,8 @@
 import 'dart:math';
 
+import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -14,6 +16,8 @@ import '../features/catalog.dart';
 import 'store.dart';
 part 'art.dart';
 part '../features/control.dart';
+part '../features/group_brightness.dart';
+part '../features/remote_widgets.dart';
 part '../features/hardware.dart';
 part '../features/extras.dart';
 part '../features/library.dart';
@@ -43,75 +47,18 @@ class Migalka extends ConsumerWidget {
   const Migalka({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final (lang, theme, n) = ref.watch(
-      store.select((s) => (s.lang, s.theme, s.accent)),
-    );
-    ThemeData style(Brightness b) {
-      final dark = b == Brightness.dark;
-      final scheme =
-          ColorScheme.fromSeed(
-            seedColor: dark ? color(n) : const Color(0xff6047cc),
-            brightness: b,
-          ).copyWith(
-            surface: dark ? null : Colors.white,
-            surfaceContainerLow: dark ? null : Colors.white,
-            surfaceContainerHigh: dark ? null : const Color(0xffe6e8f7),
-            onSurface: dark ? null : const Color(0xff171934),
-            onSurfaceVariant: dark ? null : const Color(0xff494c69),
-          );
-      return ThemeData(
-        colorScheme: scheme,
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: scheme.surfaceContainerHigh.withValues(alpha: .55),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(20),
-            borderSide: BorderSide.none,
-          ),
-        ),
-        chipTheme: ChipThemeData(
-          side: BorderSide.none,
-          shape: const StadiumBorder(),
-          backgroundColor: scheme.surfaceContainerHigh,
-          selectedColor: scheme.primaryContainer,
-        ),
-        sliderTheme: const SliderThemeData(
-          trackHeight: 7,
-          thumbShape: RoundSliderThumbShape(enabledThumbRadius: 9),
-        ),
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-        ),
-        scaffoldBackgroundColor: dark
-            ? const Color(0xff080b18)
-            : const Color(0xfff3f5fc),
-        appBarTheme: AppBarTheme(
-          systemOverlayStyle: dark
-              ? SystemUiOverlayStyle.light
-              : SystemUiOverlayStyle.dark,
-          backgroundColor: Colors.transparent,
-          scrolledUnderElevation: 0,
-        ),
-        navigationBarTheme: NavigationBarThemeData(
-          height: 72,
-          backgroundColor: dark ? const Color(0xff101529) : Colors.white,
-        ),
-        listTileTheme: const ListTileThemeData(
-          contentPadding: EdgeInsets.symmetric(horizontal: 6),
-        ),
-      );
-    }
+    final (lang, theme) = ref.watch(store.select((s) => (s.lang, s.theme)));
 
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
-      title: 'Migalka',
+      title: 'migalka',
       routerConfig: router,
       locale: lang == 'system' ? null : Locale(lang),
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       themeMode: ThemeMode.values.byName(theme),
-      theme: style(Brightness.light),
-      darkTheme: style(Brightness.dark),
+      theme: _studioTheme(Brightness.light),
+      darkTheme: _studioTheme(Brightness.dark),
       themeAnimationDuration: Duration.zero,
     );
   }
@@ -145,6 +92,7 @@ class View {
       }[b.status] ??
       l.idle;
   Widget page(int i) {
+    if (i == 0) return controlPage();
     final names = [
       l.control,
       l.effects,
@@ -154,101 +102,47 @@ class View {
       'Bluetooth Inspector',
       l.advanced,
     ];
-    final icons = [
+    const icons = [
       Icons.tune_rounded,
-      Icons.waves,
-      Icons.bookmarks_outlined,
-      Icons.bluetooth,
+      Icons.graphic_eq_rounded,
+      Icons.grid_view_rounded,
+      Icons.bluetooth_rounded,
     ];
     return Scaffold(
-      appBar: _artBar(
+      appBar: _studioBar(
         c,
-        i < 5 ? i : 7,
-        title: Text(
-          names[i],
-          style: const TextStyle(
-            fontWeight: FontWeight.w700,
-            letterSpacing: -.6,
-            fontSize: 25,
-          ),
-        ),
+        title: Text(names[i]),
         actions: [
           if (i < 4)
-            IconButton(
-              tooltip: l.settings,
-              onPressed: () => c.push(paths[4]),
-              icon: const Icon(Icons.settings_outlined),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 18),
+              child: IconButton.outlined(
+                tooltip: l.settings,
+                onPressed: () => c.push(paths[4]),
+                icon: const Icon(Icons.settings_outlined, size: 20),
+              ),
             ),
         ],
       ),
       body: SafeArea(
+        top: false,
+        bottom: i >= 4,
         child: Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 580),
             child: ListView(
               key: PageStorageKey(i),
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 36),
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
               children: [
-                if (i < 4) ...[
-                  ListTile(
-                    dense: true,
-                    tileColor: Theme.of(c).colorScheme.surfaceContainerHigh
-                        .withValues(alpha: .58),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 2,
-                    ),
-                    iconColor: s.canControl
-                        ? Theme.of(c).colorScheme.primary
-                        : null,
-                    onTap: i == 3 ? null : () => c.go(paths[3]),
-                    leading: const Icon(Icons.bluetooth),
-                    title: Text(
-                      s.grouped
-                          ? "${l.selectedStrips} · ${s.targets.length}"
-                          : b.active?.name ?? status,
-                    ),
-                    subtitle: b.active == null
-                        ? null
-                        : Text(
-                            s.grouped
-                                ? s.targets.map((p) => p.name).join(" · ")
-                                : s.canControl
-                                ? status
-                                : l.inspectOnly,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                    trailing: i < 2
-                        ? IconButton.filled(
-                            tooltip: l.power,
-                            isSelected: s.power,
-                            onPressed: !s.canControl
-                                ? null
-                                : () {
-                                    s.tap();
-                                    s.power = !s.power;
-                                    s.change(mode: Mode.solid);
-                                  },
-                            icon: Icon(
-                              s.power
-                                  ? Icons.power_settings_new
-                                  : Icons.power_off,
-                              color: s.canControl
-                                  ? Theme.of(c).colorScheme.onPrimary
-                                  : null,
-                            ),
-                          )
-                        : null,
-                  ),
-                  if (i == 1) const SizedBox(height: 14),
+                if (i == 1) ...[
+                  _connections(showPower: true),
+                  const SizedBox(height: 12),
+                ] else if (i == 2 && b.active != null) ...[
+                  _connections(),
+                  const SizedBox(height: 12),
                 ],
                 ...switch (i) {
-                  0 => control(),
                   1 => effects(),
                   2 => library(),
                   3 => devices(),
@@ -263,17 +157,75 @@ class View {
       ),
       bottomNavigationBar: i >= 4
           ? null
-          : NavigationBar(
-              selectedIndex: i,
-              onDestinationSelected: (j) {
-                s.tap();
-                c.go(paths[j]);
-              },
-              destinations: [
-                for (int j = 0; j < 4; j++)
-                  NavigationDestination(icon: Icon(icons[j]), label: names[j]),
-              ],
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(
+                    color: Theme.of(c).colorScheme.outlineVariant,
+                  ),
+                ),
+              ),
+              child: NavigationBar(
+                selectedIndex: i,
+                onDestinationSelected: (j) {
+                  s.tap();
+                  c.go(paths[j]);
+                },
+                destinations: [
+                  for (int j = 0; j < 4; j++)
+                    NavigationDestination(
+                      icon: Icon(icons[j]),
+                      label: names[j],
+                    ),
+                ],
+              ),
             ),
+    );
+  }
+
+  Widget _connections({bool showPower = false}) {
+    final scheme = Theme.of(c).colorScheme;
+    final activeName = s.grouped
+        ? '${l.selectedStrips} · ${s.targets.length}'
+        : b.active?.name;
+    final detail = s.grouped
+        ? s.targets.map((p) => p.name).join(' · ')
+        : b.active == null || s.canControl
+        ? status
+        : l.inspectOnly;
+    return _Surface(
+      child: ListTile(
+        contentPadding: const EdgeInsetsDirectional.fromSTEB(12, 3, 10, 3),
+        leading: _IconTile(
+          s.canControl ? Icons.bluetooth_connected : Icons.bluetooth_rounded,
+          active: s.canControl,
+        ),
+        title: Text(activeName ?? l.devices),
+        subtitle: Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis),
+        onTap: () => c.go(paths[3]),
+        trailing: showPower
+            ? IconButton(
+                tooltip: l.power,
+                isSelected: s.canControl && s.power,
+                style: IconButton.styleFrom(
+                  backgroundColor: s.canControl && s.power
+                      ? scheme.primary
+                      : scheme.surfaceContainerHigh,
+                  foregroundColor: s.power
+                      ? scheme.onPrimary
+                      : scheme.onSurface,
+                  disabledBackgroundColor: scheme.surfaceContainerHigh,
+                ),
+                onPressed: s.canControl
+                    ? () {
+                        s.tap();
+                        s.togglePower();
+                      }
+                    : null,
+                icon: const Icon(Icons.power_settings_new_rounded),
+              )
+            : const Icon(Icons.chevron_right_rounded),
+      ),
     );
   }
 
@@ -281,6 +233,7 @@ class View {
     padding: const EdgeInsets.only(top: 22, bottom: 10),
     child: Text(text, style: Theme.of(c).textTheme.titleMedium),
   );
+
   Widget slider(
     String name,
     int value,
@@ -313,19 +266,54 @@ class View {
       ),
     ],
   );
+  Widget fullWidthSlider(
+    String name,
+    int value,
+    ValueChanged<int> set, {
+    Color? tint,
+  }) => Column(
+    children: [
+      Row(
+        children: [
+          Expanded(child: Text(name)),
+          Text(
+            '$value%',
+            style: const TextStyle(
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+      SizedBox(
+        height: 56,
+        child: SliderTheme(
+          data: SliderTheme.of(c).copyWith(
+            trackHeight: 10,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 12),
+          ),
+          child: Semantics(
+            label: name,
+            child: Slider(
+              activeColor:
+                  tint != null && Theme.of(c).brightness == Brightness.light
+                  ? Color.lerp(tint, Colors.black, .25)
+                  : tint,
+              max: 100,
+              value: value.toDouble(),
+              onChanged: (v) {
+                final percent = v.round();
+                if (percent != value) set(percent);
+              },
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
   Widget brightness() => Column(
     children: [
-      if (s.voice == null)
-        slider(l.brightness, a.level, (v) {
-          a.level = v;
-          s.change();
-        }, tint: const Color(0xffffb454)),
-      if (a.hardware != null || s.voice != null)
-        TextButton.icon(
-          onPressed: () => s.change(mode: Mode.solid),
-          icon: const Icon(Icons.stop_circle_outlined),
-          label: Text(l.staticColor),
-        ),
+      if (s.voice == null) _brightnessCard(),
+      if (a.hardware != null || s.voice != null) _returnToStatic(),
     ],
   );
   Widget toggle(String label, bool value, ValueChanged<bool> fn) =>

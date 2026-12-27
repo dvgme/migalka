@@ -8,7 +8,7 @@ extension Hardware on View {
       );
       return;
     }
-    if (preset.melk != s.melk) {
+    if (!s.canPlayStripMode(preset)) {
       ScaffoldMessenger.of(c)
           .showSnackBar(SnackBar(content: Text(l.wrongStrip)));
       return;
@@ -63,7 +63,7 @@ class _HardwarePanelState extends ConsumerState<HardwarePanel>
               .split('')
               .map((x) => colors['rgbycvwk76_?'.indexOf(x)])
               .join(' · ');
-    final modes = s.melk ? melkCatalog : catalog;
+    final modes = s.stripModes;
     int favoriteId(StripEffect e) => e.id + (s.melk ? 1000 : 0);
     final rows = modes
         .where(
@@ -73,10 +73,11 @@ class _HardwarePanelState extends ConsumerState<HardwarePanel>
               ('${name(e)} ${palette(e)}'.toLowerCase().contains(query)),
         )
         .toList();
-    final active = a.hardware;
+    final active = s.activeStripMode;
     final enabled = s.supportsModes;
     final speed = pendingSpeed ?? a.speed, level = pendingLevel ?? a.level;
-    final reverse = reversed ?? a.reverse;
+    final canReverse = !s.melk && !s.mixedModeCatalogs;
+    final reverse = canReverse ? reversed ?? a.reverse : null;
     final focus = modes.firstWhere(
       (e) => e.id == (focusId ?? active),
       orElse: () => rows.firstOrNull ?? modes.first,
@@ -117,9 +118,8 @@ class _HardwarePanelState extends ConsumerState<HardwarePanel>
         MediaQuery.sizeOf(context).height < 520;
     return Dialog.fullscreen(
       child: Scaffold(
-        appBar: _artBar(
+        appBar: _studioBar(
           context,
-          1,
           leading: const CloseButton(),
           title: Text(l.stripModes),
           actions: [
@@ -162,6 +162,11 @@ class _HardwarePanelState extends ConsumerState<HardwarePanel>
               if (!compact)
                 Text(
                   enabled ? l.hardwareNote : l.connectStrip,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              if (!compact && enabled && s.mixedModeCatalogs)
+                Text(
+                  l.commonStripModes,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               Expanded(
@@ -265,7 +270,7 @@ class _HardwarePanelState extends ConsumerState<HardwarePanel>
                               style: Theme.of(context).textTheme.labelLarge,
                             ),
                           ),
-                          if (!s.melk)
+                          if (canReverse)
                             IconButton(
                               tooltip: l.reverseDirection,
                               isSelected: reverse == true,
@@ -381,51 +386,71 @@ class StripPreview extends CustomPainter {
     this.level = 100,
     this.reverse = false,
   }) : super(repaint: still ? null : animation);
-  static const tones = [
-    0xff4056,
-    0x39e693,
-    0x458aff,
-    0xffd645,
-    0x41eaff,
-    0xc864ff,
-    0xffffff,
-    0x42424a,
-  ];
+
+  static const _off = Colors.black;
+  static const _tones = {
+    'r': Color(0xffff0000),
+    'g': Color(0xff00ff00),
+    'b': Color(0xff0000ff),
+    'y': Color(0xffffff00),
+    'c': Color(0xff00ffff),
+    'v': Color(0xffff00ff),
+    'w': Colors.white,
+    'k': _off,
+  };
+  late final _parts = effect.palette.split('_');
+  late final _colors = _parts.first
+      .replaceAll('7', 'rygcbvw')
+      .replaceAll('6', 'rygcbv')
+      .replaceAll('?', '')
+      .split('')
+      .map((key) => _tones[key]!)
+      .toList();
+  late final _background = _parts.length > 1 ? _tones[_parts[1]] : null;
+
+  Color _sample(double phase, {bool blend = false}) {
+    final position = (phase % 1) * _colors.length;
+    final index = position.floor();
+    final tone = _colors[index];
+    return blend
+        ? Color.lerp(tone, _colors[(index + 1) % _colors.length], position % 1)!
+        : tone;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
+    final group = effect.group, direction = effect.direction;
     final t = still ? 0.4 : animation.value;
-    final phase = ([2, 4].contains(effect.direction) != reverse) ? 1 - t : t;
-    final palette = effect.palette
-        .replaceAll(RegExp('[76]'), 'rygcbv')
-        .replaceAll(RegExp('[_?]'), '');
+    final phase = ((direction == 2 || direction == 4) != reverse) ? 1 - t : t;
+    final background = _background;
+    final frameColor = _sample(t);
+    final fill = switch (group) {
+      6 => frameColor,
+      7 => still || (t * _colors.length) % 1 < 0.5 ? frameColor : _off,
+      8 => _sample(t, blend: true),
+      _ => null,
+    };
     final brush = Paint();
     final count = max(8, size.width ~/ 6);
+    final head = (phase * count).floor() % count;
     final pitch = size.width / count;
     final large = size.width > 100;
-    Color sample(double f) => color(
-      tones['rgbycvwk'.indexOf(
-        palette[((f % 1) * palette.length).floor() % palette.length],
-      )],
-    );
+    final brightness = level / 100;
     for (int i = 0; i < count; i++) {
       final x = i / count;
-      final f = ((effect.direction >= 3 ? (x - .5).abs() * 2 : x) - phase) % 1;
-      final u = f * palette.length;
-      final tone = switch (effect.group) {
-        0 ||
-        8 ||
-        11 => Color.lerp(sample(f), sample(f + 1 / palette.length), u % 1)!,
-        6 || 7 => sample(x),
-        _ => sample(f),
-      };
-      final strength = switch (effect.group) {
-        1 || 4 => pow(1 - f, 3).toDouble(),
-        3 || 12 => 1 - f,
-        9 || 10 => .1 + .9 * pow(cos(3 * pi * f), 8),
-        5 => .5 + .45 * cos(f * 6 * pi),
-        7 => .75,
-        _ => .65 + .35 * cos(f * 2 * pi),
-      };
+      final f = ((direction >= 3 ? (x - .5).abs() * 2 : x) - phase) % 1;
+      final tone = background != null
+          ? (i == head ? frameColor : background)
+          : fill ?? _sample(f, blend: group == 0 || group == 11);
+      final strength = background != null || fill != null
+          ? 1.0
+          : switch (group) {
+              1 || 4 => pow(1 - f, 3).toDouble(),
+              3 || 12 => 1 - f,
+              9 || 10 => .1 + .9 * pow(cos(3 * pi * f), 8),
+              5 => .5 + .45 * cos(f * 6 * pi),
+              _ => .65 + .35 * cos(f * 2 * pi),
+            };
       final rect = RRect.fromRectAndRadius(
         Rect.fromCenter(
           center: Offset((i + .5) * pitch, size.height / 2),
@@ -434,15 +459,15 @@ class StripPreview extends CustomPainter {
         ),
         const Radius.circular(3),
       );
-      if (large) {
+      if (large && tone != _off) {
         brush
-          ..color = tone.withValues(alpha: .45 * level / 100)
+          ..color = tone.withValues(alpha: .45 * brightness)
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
         canvas.drawRRect(rect, brush);
       }
       brush
         ..maskFilter = null
-        ..color = tone.withValues(alpha: (.22 + .78 * strength) * level / 100);
+        ..color = tone.withValues(alpha: (.22 + .78 * strength) * brightness);
       canvas.drawRRect(rect, brush);
     }
   }

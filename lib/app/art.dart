@@ -1,158 +1,328 @@
 part of 'app.dart';
 
-// Both sheets share a 2 × 4 grid. Clip inside each seam before scaling.
-class _Artwork extends StatelessWidget {
-  const _Artwork(
-    this.index, {
-    this.scene = false,
-    this.light = false,
-    this.tint,
-  });
-  final int index;
-  final bool scene, light;
-  final Color? tint;
-  @override
-  Widget build(BuildContext context) => FittedBox(
-    fit: BoxFit.cover,
-    alignment: scene ? const Alignment(.45, 0) : Alignment.centerRight,
-    clipBehavior: Clip.hardEdge,
-    child: SizedBox(
-      width: 879,
-      height: 212,
-      child: Stack(
-        children: [
-          Positioned(
-            left: -4.0 - 887 * (index % 2),
-            top: -4.0 - 221.75 * (index ~/ 2),
-            width: 1774,
-            height: 887,
-            child: Image.asset(
-              'assets/art/${scene
-                  ? "scenes"
-                  : light
-                  ? "light"
-                  : "headers"}.png',
-              excludeFromSemantics: true,
-              color: tint,
-              colorBlendMode: BlendMode.modulate,
-              filterQuality: FilterQuality.medium,
-            ),
-          ),
-        ],
+ThemeData _studioTheme(Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  final scheme =
+      ColorScheme.fromSeed(
+        seedColor: const Color(0xffb94a24),
+        brightness: brightness,
+      ).copyWith(
+        primary: dark ? const Color(0xffffb783) : const Color(0xff8e3518),
+        onPrimary: dark ? const Color(0xff26130c) : Colors.white,
+        primaryContainer: dark
+            ? const Color(0xff39261f)
+            : const Color(0xffffe0ce),
+        onPrimaryContainer: dark
+            ? const Color(0xffffd6bd)
+            : const Color(0xff4a1b0b),
+        surface: dark ? const Color(0xff101011) : const Color(0xfffaf7f4),
+        surfaceContainerLow: dark ? const Color(0xff171718) : Colors.white,
+        surfaceContainer: dark
+            ? const Color(0xff1d1c1e)
+            : const Color(0xfff0ebe6),
+        surfaceContainerHigh: dark
+            ? const Color(0xff252426)
+            : const Color(0xffeae3de),
+        surfaceContainerHighest: dark
+            ? const Color(0xff2e2c2d)
+            : const Color(0xffe2d9d3),
+        onSurface: dark ? const Color(0xfffaf7f4) : const Color(0xff211d1a),
+        onSurfaceVariant: dark
+            ? const Color(0xffb5ada9)
+            : const Color(0xff655852),
+        outline: dark ? const Color(0xff8f837d) : const Color(0xff82736b),
+        outlineVariant: dark
+            ? const Color(0xff373335)
+            : const Color(0xffdfd5ce),
+      );
+  final base = ThemeData(colorScheme: scheme);
+  final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(20));
+  return base.copyWith(
+    scaffoldBackgroundColor: scheme.surface,
+    textTheme: base.textTheme.copyWith(
+      headlineSmall: base.textTheme.headlineSmall?.copyWith(
+        fontSize: 24,
+        height: 1.15,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -.65,
       ),
+      titleMedium: base.textTheme.titleMedium?.copyWith(
+        fontSize: 17,
+        height: 1.25,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -.25,
+      ),
+    ),
+    appBarTheme: AppBarTheme(
+      backgroundColor: scheme.surface,
+      foregroundColor: scheme.onSurface,
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+      systemOverlayStyle: dark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      height: 68,
+      backgroundColor: scheme.surfaceContainerLow,
+      surfaceTintColor: Colors.transparent,
+      indicatorColor: scheme.primaryContainer,
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (states) => TextStyle(
+          fontSize: 11,
+          fontWeight: states.contains(WidgetState.selected)
+              ? FontWeight.w700
+              : FontWeight.w500,
+          color: states.contains(WidgetState.selected)
+              ? scheme.onSurface
+              : scheme.onSurfaceVariant,
+        ),
+      ),
+      iconTheme: WidgetStateProperty.resolveWith(
+        (states) => IconThemeData(
+          size: 23,
+          color: states.contains(WidgetState.selected)
+              ? scheme.onPrimaryContainer
+              : scheme.onSurfaceVariant,
+        ),
+      ),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: scheme.surfaceContainer,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: scheme.outlineVariant),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: scheme.outlineVariant),
+      ),
+    ),
+    chipTheme: base.chipTheme.copyWith(
+      shape: const StadiumBorder(),
+      side: BorderSide(color: scheme.outlineVariant),
+      backgroundColor: scheme.surfaceContainer,
+      selectedColor: scheme.primaryContainer,
+    ),
+    sliderTheme: base.sliderTheme.copyWith(
+      trackHeight: 5,
+      inactiveTrackColor: scheme.surfaceContainerHighest,
+      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: scheme.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: shape,
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: scheme.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: shape,
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: scheme.surfaceContainerHigh,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    ),
+    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
+    listTileTheme: const ListTileThemeData(
+      contentPadding: EdgeInsets.symmetric(horizontal: 12),
     ),
   );
 }
 
-AppBar _artBar(
-  BuildContext context,
-  int index, {
+AppBar _studioBar(
+  BuildContext context, {
   required Widget title,
   Widget? leading,
   List<Widget>? actions,
-}) {
-  final light = Theme.of(context).brightness == Brightness.light;
-  return AppBar(
-    leading: leading,
-    actions: actions,
-    title: title,
-    centerTitle: false,
-    toolbarHeight: 72,
-    foregroundColor: light ? const Color(0xff191935) : Colors.white,
-    backgroundColor: light ? Colors.white : const Color(0xff05071c),
-    systemOverlayStyle: light
-        ? SystemUiOverlayStyle.dark
-        : SystemUiOverlayStyle.light,
-    flexibleSpace: SafeArea(
-      bottom: false,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          _Artwork(index, light: light),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: light
-                    ? const [
-                        Colors.white,
-                        Color(0xd0ffffff),
-                        Color(0x10ffffff),
-                        Color(0xbcffffff),
-                      ]
-                    : const [
-                        Color(0xe005071c),
-                        Color(0xb005071c),
-                        Color(0x1005071c),
-                        Color(0x9505071c),
-                      ],
-                stops: [0, .43, .76, 1],
-              ),
-            ),
-          ),
-        ],
-      ),
+}) => AppBar(
+  leading: leading,
+  actions: actions,
+  title: title,
+  titleTextStyle: Theme.of(context).textTheme.headlineSmall
+      ?.copyWith(color: Theme.of(context).colorScheme.onSurface),
+  centerTitle: false,
+  toolbarHeight: max(66, 26 + MediaQuery.textScalerOf(context).scale(24)),
+);
+
+class _MigalkaMark extends StatelessWidget {
+  const _MigalkaMark({required this.size});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(size * .25),
+    child: Image.asset(
+      'assets/art/migalka-mark.png',
+      width: size,
+      height: size,
+      excludeFromSemantics: true,
     ),
+  );
+}
+
+class _Surface extends StatelessWidget {
+  const _Surface({required this.child, this.padding = EdgeInsets.zero});
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerLow,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+      child: Padding(padding: padding, child: child),
+    );
+  }
+}
+
+class _IconTile extends StatelessWidget {
+  const _IconTile(this.icon, {this.active = false});
+
+  final IconData icon;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: active ? scheme.primaryContainer : scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: SizedBox.square(
+        dimension: 38,
+        child: Icon(
+          icon,
+          size: 20,
+          color: active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+class _AmberGlass extends StatelessWidget {
+  const _AmberGlass();
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      Image.asset(
+        'assets/art/amber-glass.jpg',
+        alignment: Alignment.centerRight,
+        fit: BoxFit.cover,
+        excludeFromSemantics: true,
+      ),
+      const DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [Color(0xe4151212), Color(0x89151212), Color(0x22151212)],
+            stops: [0, .56, 1],
+          ),
+        ),
+      ),
+    ],
   );
 }
 
 class _SceneCover extends StatelessWidget {
   const _SceneCover(this.scene, {this.index, required this.child});
+
   final Scene scene;
   final int? index;
   final Widget child;
+
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: index == null ? 10 : 0),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: ColoredBox(
-                color: const Color(0xff0a1024),
-                child: index != null
-                    ? _Artwork(index!, scene: true)
-                    : _Artwork(
-                        scene.hardware != null
-                            ? 7
-                            : scene.mode == Mode.solid
-                            ? 0
-                            : 1,
-                        tint: Color.lerp(color(scene.value), Colors.white, .2),
-                      ),
-              ),
-            ),
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: index != null
-                      ? const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Color(0x00040a18),
-                            Color(0x25040a18),
-                            Color(0xf5040a18),
-                          ],
-                          stops: [0, .38, 1],
-                        )
-                      : const LinearGradient(
-                          colors: [
-                            Color(0xfa05091c),
-                            Color(0x7105091c),
-                            Color(0xb505091c),
-                          ],
-                        ),
-                ),
-              ),
-            ),
-            Material(type: MaterialType.transparency, child: child),
-          ],
-        ),
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(bottom: index == null ? 10 : 0),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: CustomPaint(
+        painter: _SceneLight(color(scene.value), index ?? scene.mode.index),
+        child: Material(type: MaterialType.transparency, child: child),
       ),
+    ),
+  );
+}
+
+class _SceneLight extends CustomPainter {
+  const _SceneLight(this.tint, this.variant);
+
+  final Color tint;
+  final int variant;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = Offset.zero & size;
+    canvas.drawRect(bounds, Paint()..color = const Color(0xff151315));
+    canvas.save();
+    canvas.translate(size.width * .78, size.height * .25);
+    canvas.rotate((variant.isEven ? -1 : 1) * (.44 + (variant % 4) * .17));
+    final shape = Rect.fromCenter(
+      center: Offset.zero,
+      width: size.width * 1.5,
+      height: size.height * 1.5,
+    );
+    final light = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          tint.withValues(alpha: .75),
+          tint.withValues(alpha: .23),
+          tint.withValues(alpha: 0),
+        ],
+        stops: const [0, .48, 1],
+      ).createShader(shape);
+    canvas.drawOval(shape, light);
+    for (int i = 0; i < 4; i++) {
+      final beam = shape.deflate((i + 1) * size.shortestSide * .078);
+      if (beam.isEmpty) continue;
+      canvas.drawOval(
+        beam,
+        Paint()
+          ..color = tint.withValues(alpha: .14 + i * .06)
+          ..strokeWidth = 1.1
+          ..style = PaintingStyle.stroke,
+      );
+    }
+    canvas.restore();
+    canvas.drawRect(
+      bounds,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0x00100e10), Color(0xdc100e10)],
+          stops: [0, .94],
+        ).createShader(bounds),
     );
   }
+
+  @override
+  bool shouldRepaint(_SceneLight oldDelegate) =>
+      oldDelegate.tint != tint || oldDelegate.variant != variant;
 }
 
 // Static signal samples keep even the blink preview safe to browse.
@@ -190,8 +360,8 @@ class _Signal extends CustomPainter {
         Mode.pulse ||
         Mode.blink => Color.lerp(base, Colors.white, .24)!,
         Mode.fade => Color.lerp(
-          const Color(0xff5440bd),
-          const Color(0xff73ffff),
+          const Color(0xffd3504f),
+          const Color(0xffffc274),
           t,
         )!,
         _ => HSVColor.fromAHSV(
@@ -202,7 +372,7 @@ class _Signal extends CustomPainter {
         ).toColor(),
       };
       if (light) {
-        paint.color = Color.lerp(paint.color, const Color(0xff231b54), .35)!;
+        paint.color = Color.lerp(paint.color, const Color(0xff321e1a), .35)!;
       }
       final x = 3 + (size.width - 6) * t;
       canvas.drawLine(

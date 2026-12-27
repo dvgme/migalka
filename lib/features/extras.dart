@@ -1,144 +1,118 @@
 part of '../app/app.dart';
 
 extension Tools on View {
-  bool get lightPanel => Theme.of(c).brightness == Brightness.light;
-  Color get panelInk => lightPanel ? const Color(0xff161734) : Colors.white;
   Widget portal(String title, IconData icon, Widget child) => Expanded(
-    child: ClipRRect(
-      borderRadius: BorderRadius.circular(19),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: _Artwork(child is MusicPanel ? 5 : 6, light: lightPanel),
+    child: _Surface(
+      child: InkWell(
+        onTap: () => showDialog<void>(context: c, builder: (_) => child),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Row(
+            children: [
+              _IconTile(icon),
+              const SizedBox(width: 8),
+              Expanded(child: Text(title)),
+            ],
           ),
-          Material(
-            color: lightPanel ? Colors.transparent : const Color(0x43020820),
-            child: InkWell(
-              onTap: () => showDialog<void>(context: c, builder: (_) => child),
-              child: Container(
-                alignment: Alignment.centerLeft,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 16,
-                ),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: lightPanel
-                        ? const [Colors.white, Color(0x55ffffff)]
-                        : const [Color(0xe005071c), Color(0x2005071c)],
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(icon, size: 18, color: panelInk),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        title,
-                        style: TextStyle(
-                          color: panelInk,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     ),
   );
-  Widget launchpad() => Column(
-    children: [
-      if (s.mixed)
-        Text(l.mixedHint)
-      else
-        InkWell(
-          borderRadius: BorderRadius.circular(26),
-          onTap: () => showDialog<void>(
-            context: c,
-            builder: (_) => const HardwarePanel(),
-          ),
-          child: Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(26),
-              gradient: LinearGradient(
-                colors: lightPanel
-                    ? const [
-                        Color(0xffe4e0ff),
-                        Color(0xffd7efff),
-                        Color(0xffd2f6f1),
-                      ]
-                    : const [
-                        Color(0xff30216a),
-                        Color(0xff192644),
-                        Color(0xff10433f),
-                      ],
-              ),
-            ),
-            child: Column(
+
+  Widget launchpad() {
+    final showMusic = !s.canControl || s.mixed || s.supportsMusic;
+    final showSchedule =
+        !s.grouped && (!s.canControl || s.scheduleController != null);
+    final modes = s.stripModes, activeMode = s.activeStripMode;
+    return Column(
+      children: [
+        if (s.mixed && !s.supportsModes)
+          Text(l.mixedHint)
+        else
+          ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: Stack(
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        l.stripModes,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 19,
-                          color: panelInk,
-                        ),
-                      ),
+                const Positioned.fill(child: _AmberGlass()),
+                Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    onTap: () => showDialog<void>(
+                      context: c,
+                      builder: (_) => const HardwarePanel(),
                     ),
-                    Icon(Icons.arrow_forward_rounded, color: panelInk),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 36,
-                  width: double.infinity,
-                  child: CustomPaint(
-                    painter: StripPreview(
-                      (s.melk ? melkCatalog : catalog).firstWhere(
-                        (e) => e.id == a.hardware,
-                        orElse: () => catalog[2],
+                    child: Padding(
+                      padding: const EdgeInsets.all(15),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  l.stripModes,
+                                  style: Theme.of(c).textTheme.titleMedium
+                                      ?.copyWith(color: Colors.white),
+                                ),
+                              ),
+                              const Icon(
+                                Icons.arrow_forward_rounded,
+                                color: Colors.white,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            height: 32,
+                            width: double.infinity,
+                            child: CustomPaint(
+                              painter: StripPreview(
+                                modes.firstWhere(
+                                  (e) => e.id == activeMode,
+                                  orElse: () => modes.first,
+                                ),
+                                const AlwaysStoppedAnimation(.6),
+                                true,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            activeMode == null
+                                ? '${modes.length - 1} + ${l.groups.split(',').last}'
+                                : '#$activeMode · ${l.speed} ${a.speed}% · ${l.brightness} ${a.level}%',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
                       ),
-                      const AlwaysStoppedAnimation(.6),
-                      true,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    a.hardware == null
-                        ? (s.melk ? '212 + Auto' : '210 + Auto')
-                        : '#${a.hardware}   •   ${l.speed} ${a.speed}%   •   ${l.brightness} ${a.level}%',
-                    style: TextStyle(
-                      color: panelInk.withValues(alpha: .8),
-                      fontSize: 12,
                     ),
                   ),
                 ),
               ],
             ),
           ),
-        ),
-      const SizedBox(height: 12),
-      Row(
-        children: [
-          portal(l.music, Icons.graphic_eq, const MusicPanel()),
-          const SizedBox(width: 10),
-          if (!s.melk && !s.grouped)
-            portal(l.schedule, Icons.schedule_rounded, const SchedulePanel()),
+        if (showMusic || showSchedule) ...[
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              if (showMusic)
+                portal(l.music, Icons.graphic_eq, const MusicPanel()),
+              if (showMusic && showSchedule) const SizedBox(width: 10),
+              if (showSchedule)
+                portal(
+                  l.schedule,
+                  Icons.schedule_rounded,
+                  const SchedulePanel(),
+                ),
+            ],
+          ),
         ],
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 class MusicPanel extends ConsumerWidget {
@@ -147,11 +121,12 @@ class MusicPanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(store), l = AppLocalizations.of(context)!;
     final v = View(context, s, l);
+    final modes = s.musicModes;
+    final shownModes = modes == 0 ? 4 : modes;
     return Dialog.fullscreen(
       child: Scaffold(
-        appBar: _artBar(
+        appBar: _studioBar(
           context,
-          5,
           leading: const CloseButton(),
           title: Text(l.music),
         ),
@@ -161,21 +136,21 @@ class MusicPanel extends ConsumerWidget {
             v.heading(l.microphone),
             Text(
               s.mixed
-                  ? l.mixedHint
-                  : s.supportsModes
+                  ? l.mixedMusicHint
+                  : s.supportsMusic
                   ? l.voiceHelp
                   : l.connectStrip,
             ),
             const SizedBox(height: 14),
-            for (int start in [0, if (s.melk) 4])
+            for (int start = 0; start < shownModes; start += 4)
               Row(
                 children: [
-                  for (int i = start; i < start + 4; i++)
+                  for (int i = start; i < min(start + 4, shownModes); i++)
                     Expanded(
                       child: Padding(
                         padding: const EdgeInsets.all(3),
                         child: FilledButton.tonal(
-                          onPressed: !s.supportsModes
+                          onPressed: i >= modes
                               ? null
                               : () => s.listenToMusic(i),
                           style: FilledButton.styleFrom(
@@ -206,8 +181,9 @@ class MusicPanel extends ConsumerWidget {
                 ],
               ),
             if (s.voice != null) ...[
-              v.slider(l.sensitivity, s.sensitivity, (x) {
-                s.sensitivity = x;
+              const SizedBox(height: 14),
+              v.fullWidthSlider(l.sensitivity, s.sensitivity, (value) {
+                s.sensitivity = value;
                 s.render();
                 s.changed();
               }),
@@ -228,6 +204,8 @@ class SchedulePanel extends ConsumerWidget {
         l = AppLocalizations.of(context)!,
         p = s.ble.active;
     final v = View(context, s, l), days = l.weekdays.split(',');
+    final driver = s.scheduleController;
+    final separateTimers = driver?.separatePowerTimers ?? false;
     final items = s.schedules[p?.id] ?? <StripAlarm>[];
     void update(List<StripAlarm> rows) {
       if (p != null) {
@@ -236,9 +214,9 @@ class SchedulePanel extends ConsumerWidget {
       }
     }
 
-    Future<void> edit([int? index]) async {
+    Future<void> edit({int? index, bool? powerState}) async {
       final old = index == null ? null : items[index];
-      var mask = old?.days ?? 127, on = old?.on ?? false;
+      var mask = old?.days ?? 127, on = powerState ?? old?.on ?? false;
       var time = old == null
           ? TimeOfDay.now()
           : TimeOfDay(hour: old.minutes ~/ 60, minute: old.minutes % 60);
@@ -246,7 +224,13 @@ class SchedulePanel extends ConsumerWidget {
         context: context,
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, refresh) => AlertDialog(
-            title: Text(l.schedule),
+            title: Text(
+              powerState == null
+                  ? l.schedule
+                  : on
+                  ? l.turnOn
+                  : l.turnOff,
+            ),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -264,12 +248,13 @@ class SchedulePanel extends ConsumerWidget {
                       style: Theme.of(ctx).textTheme.headlineMedium,
                     ),
                   ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(on ? l.turnOn : l.turnOff),
-                    value: on,
-                    onChanged: (x) => refresh(() => on = x),
-                  ),
+                  if (powerState == null)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(on ? l.turnOn : l.turnOff),
+                      value: on,
+                      onChanged: (x) => refresh(() => on = x),
+                    ),
                   Wrap(
                     spacing: 4,
                     children: [
@@ -317,9 +302,8 @@ class SchedulePanel extends ConsumerWidget {
       child: PopScope(
         canPop: !s.uploading,
         child: Scaffold(
-          appBar: _artBar(
+          appBar: _studioBar(
             context,
-            6,
             leading: const CloseButton(),
             title: Text(l.schedule),
           ),
@@ -328,15 +312,21 @@ class SchedulePanel extends ConsumerWidget {
             children: [
               if (s.grouped)
                 Text(l.oneSchedule)
-              else if (!s.supportsModes || s.melk)
+              else if (p == null || driver == null)
                 Text(l.connectStrip)
               else ...[
-                Text(p!.name, style: Theme.of(context).textTheme.titleLarge),
+                Text(p.name, style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 10),
                 Text(l.draft),
+                if (separateTimers) Text(l.lotusTimerSlots),
                 for (final (i, row) in items.indexed)
                   ListTile(
-                    onTap: s.uploading ? null : () => edit(i),
+                    onTap: s.uploading
+                        ? null
+                        : () => edit(
+                            index: i,
+                            powerState: separateTimers ? row.on : null,
+                          ),
                     leading: Icon(
                       row.on ? Icons.wb_sunny_outlined : Icons.bedtime_outlined,
                     ),
@@ -360,11 +350,22 @@ class SchedulePanel extends ConsumerWidget {
                 if (s.uploading)
                   const LinearProgressIndicator()
                 else ...[
-                  OutlinedButton.icon(
-                    onPressed: items.length >= 15 ? null : () => edit(),
-                    icon: const Icon(Icons.add),
-                    label: Text(l.addEvent),
-                  ),
+                  if (separateTimers)
+                    for (final on in [true, false])
+                      if (!items.any((row) => row.on == on))
+                        OutlinedButton.icon(
+                          onPressed: () => edit(powerState: on),
+                          icon: const Icon(Icons.add),
+                          label: Text(on ? l.addTurnOn : l.addTurnOff),
+                        ),
+                  if (!separateTimers)
+                    OutlinedButton.icon(
+                      onPressed: items.length >= driver.alarmLimit
+                          ? null
+                          : () => edit(),
+                      icon: const Icon(Icons.add),
+                      label: Text(l.addEvent),
+                    ),
                   FilledButton(
                     onPressed: () async {
                       if (!await v.confirm(

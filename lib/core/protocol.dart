@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:ui';
 
 typedef Json = Map<String, dynamic>;
@@ -40,14 +39,20 @@ class Profile {
   bool auto;
   int? _minimum;
   int maximum;
+  static const maxGroupBrightness = 100;
+  int _groupBrightness;
+  int get groupBrightness => _groupBrightness;
+  set groupBrightness(int value) =>
+      _groupBrightness = value.clamp(0, maxGroupBrightness);
   int get minimum =>
       _minimum ?? (driver == 'LED DMX' || driver == 'LED DMX RGB' ? 5 : 1);
   set minimum(int value) => _minimum = value;
-  int brightness(int percent) => percent <= 0
+  int brightness(num percent) => percent <= 0
       ? 0
       : (percent * maximum / 100).round().clamp(minimum, maximum);
 
   int? pixels, appliedPixels;
+  int? lastColor, lastLevel;
   String stripOrder, appliedOrder;
   final Map<String, int> gain;
   Profile(
@@ -60,13 +65,17 @@ class Profile {
     this.characteristic = '',
     this.auto = false,
     this.maximum = 100,
+    int groupBrightness = maxGroupBrightness,
     this._minimum,
     this.pixels,
     this.appliedPixels,
+    this.lastColor,
+    this.lastLevel,
     this.stripOrder = 'GRB',
     this.appliedOrder = '',
     Map<String, int>? gain,
-  }) : gain = gain ?? {'R': 100, 'G': 100, 'B': 100};
+  }) : _groupBrightness = groupBrightness.clamp(0, maxGroupBrightness),
+       gain = gain ?? {'R': 100, 'G': 100, 'B': 100};
   Profile.from(Json j)
     : this(
         j['id'],
@@ -78,8 +87,11 @@ class Profile {
         auto: j['auto'],
         minimum: j['minimum'],
         maximum: j['maximum'] ?? 100,
+        groupBrightness: j['groupBrightness'] as int? ?? maxGroupBrightness,
         pixels: j['pixels'],
         appliedPixels: j['appliedPixels'],
+        lastColor: j['lastColor'],
+        lastLevel: j['lastLevel'],
         stripOrder: j['stripOrder'] ?? 'GRB',
         appliedOrder: j['appliedOrder'] ?? '',
         gain: j['gain'] == null ? null : Map<String, int>.from(j['gain']),
@@ -96,8 +108,11 @@ class Profile {
     'auto': auto,
     'minimum': _minimum,
     'maximum': maximum,
+    'groupBrightness': groupBrightness,
     'pixels': pixels,
     'appliedPixels': appliedPixels,
+    'lastColor': lastColor,
+    'lastLevel': lastLevel,
     'stripOrder': stripOrder,
     'appliedOrder': appliedOrder,
     'gain': gain,
@@ -115,12 +130,31 @@ abstract interface class VerifiedBleProtocol implements LedControllerProtocol {
   List<int> power(bool on);
 }
 
-abstract interface class EffectProtocol implements VerifiedBleProtocol {
+abstract interface class BuiltInEffects implements VerifiedBleProtocol {
+  bool get usesMelkModes;
   List<int> modeLevel(int level);
   List<int> speed(int percent);
   List<int> effect(int id);
+}
+
+abstract interface class ControllerMusic implements VerifiedBleProtocol {
+  int get musicModes;
   List<int> sound(int style);
   List<int> sensitivity(int value);
+}
+
+abstract interface class SwitchableMicrophone implements ControllerMusic {
+  List<int> microphone(bool on);
+}
+
+abstract interface class ControllerSchedule implements VerifiedBleProtocol {
+  int get alarmLimit;
+  bool get separatePowerTimers;
+  List<List<int>> schedule(DateTime now, List<StripAlarm> alarms);
+}
+
+abstract interface class EffectProtocol
+    implements BuiltInEffects, ControllerMusic {
   List<int> configureStrip(int pixels, String order);
 }
 
@@ -130,13 +164,18 @@ abstract interface class HardwareBrightness implements VerifiedBleProtocol {
 
 // duoCo StripX MELK-OC21. FFF3 is a write-without-response endpoint.
 // Color and global brightness are separate registers.
-class MelkProtocol implements EffectProtocol, HardwareBrightness {
+class MelkProtocol
+    implements EffectProtocol, HardwareBrightness, SwitchableMicrophone {
   final Profile profile;
   MelkProtocol(this.profile);
   @override
   bool matches(Profile p) => BleLamp.melk.matches(p);
   @override
   bool get withoutResponse => true;
+  @override
+  bool get usesMelkModes => true;
+  @override
+  int get musicModes => 8;
   @override
   List<int> power(bool on) => [
     126,
@@ -195,6 +234,7 @@ class MelkProtocol implements EffectProtocol, HardwareBrightness {
     0,
     239,
   ];
+  @override
   List<int> microphone(bool on) => [
     126,
     4,
@@ -211,7 +251,7 @@ class MelkProtocol implements EffectProtocol, HardwareBrightness {
     126,
     7,
     3,
-    128 + RangeError.checkValueInInterval(style, 0, 7),
+    128 + RangeError.checkValueInInterval(style, 0, musicModes - 1),
     4,
     255,
     255,
@@ -246,12 +286,21 @@ class LedDmxProtocol implements LedControllerProtocol {
 }
 
 // LED LAMP dialect B, section 4 of LycheeAPPF/led-ble-car PROTOCOL.md.
-class LedDmx03 extends LedDmxProtocol implements EffectProtocol {
+class LedDmx03 extends LedDmxProtocol
+    implements EffectProtocol, ControllerSchedule {
   LedDmx03(super.profile);
   @override
   bool matches(Profile p) => BleLamp.dmx03.matches(p);
   @override
   bool get withoutResponse => false;
+  @override
+  bool get usesMelkModes => false;
+  @override
+  int get musicModes => 4;
+  @override
+  int get alarmLimit => 15;
+  @override
+  bool get separatePowerTimers => false;
   @override
   List<int> power(bool on) => [
     0x7b,
@@ -301,18 +350,19 @@ class LedDmx03 extends LedDmxProtocol implements EffectProtocol {
 
   @override
   List<int> sound(int style) {
-    RangeError.checkValueInInterval(style, 0, 3);
+    RangeError.checkValueInInterval(style, 0, musicModes - 1);
     // LEDDMX-03 uses the displayed numbers 1–4. UI indices start at zero.
     return [123, 255, 11, style + 1, 0, 255, 255, 255, 191];
   }
 
+  @override
   List<List<int>> schedule(DateTime now, List<StripAlarm> alarms) {
     if (alarms.isEmpty) {
       return [
         [139, 255, 255, 255, 255, 255, 255, 255, 191],
       ];
     }
-    RangeError.checkValueInInterval(alarms.length, 1, 15);
+    RangeError.checkValueInInterval(alarms.length, 1, alarmLimit);
     return [
       for (final (index, alarm) in alarms.indexed)
         [
@@ -392,7 +442,8 @@ enum BleLamp {
     'fff0',
     'fff3',
     r'^MELK-OA10(?:[ -]+[0-9a-f]+)?$',
-  );
+  ),
+  lotusOa00('Lotus MELK-OA00', 'fff0', 'fff3', r'^MELK-OA00[0-9]{3}$');
 
   const BleLamp(this.driver, this.service, this.characteristic, this.pattern);
   final String driver, service, characteristic, pattern;
@@ -414,7 +465,9 @@ enum BleLamp {
     melk => MelkProtocol(p),
     ledBle => LedBleRgb(p),
     ledDmx => LedDmxRgb(p),
-    lotusRgb || lotusOa10 => LotusRgb(p, this),
+    lotusRgb => LotusRgb(p, this),
+    lotusOa10 => LotusMelkEffects(p, this),
+    lotusOa00 => LotusOa00(p),
   };
 }
 
@@ -518,10 +571,10 @@ class LedDmxRgb extends RgbLampProtocol {
 
 class LotusRgb extends RgbLampProtocol {
   LotusRgb(super.profile, super.lamp);
-  bool get oa10 => lamp == BleLamp.lotusOa10;
+  bool get _melkOa => lamp == BleLamp.lotusOa10 || lamp == BleLamp.lotusOa00;
 
   @override
-  bool get withoutResponse => oa10;
+  bool get withoutResponse => _melkOa;
 
   @override
   List<int> power(bool on) => [
@@ -529,7 +582,7 @@ class LotusRgb extends RgbLampProtocol {
     0x07,
     0x04,
     on ? 0xff : 0,
-    oa10 ? 0 : 1,
+    _melkOa ? 0 : 1,
     on ? 1 : 0,
     2,
     1,
@@ -550,46 +603,142 @@ class LotusRgb extends RgbLampProtocol {
   @override
   List<int> modeLevel(int level) {
     RangeError.checkValueInInterval(level, 0, 100);
-    return oa10
+    return _melkOa
         ? [0x7e, 0x07, 0x01, level, 0xff, 0xff, 0xff, 0, 0xef]
         : [0x7e, 0x04, 0x01, level, 1, 0xff, 2, 1, 0xef];
   }
+}
+
+class LotusMelkEffects extends LotusRgb
+    implements BuiltInEffects, ControllerSchedule {
+  LotusMelkEffects(super.profile, super.lamp);
+
+  @override
+  bool get usesMelkModes => true;
+  @override
+  int get alarmLimit => 2;
+  @override
+  bool get separatePowerTimers => true;
+
+  @override
+  List<int> effect(int id) => [
+    0x7e,
+    0x07,
+    0x03,
+    RangeError.checkValueInInterval(id, 0, 212),
+    0xff,
+    0xff,
+    0xff,
+    0,
+    0xef,
+  ];
+
+  @override
+  List<int> speed(int percent) => [
+    0x7e,
+    0x04,
+    0x02,
+    RangeError.checkValueInInterval(percent, 0, 100),
+    0xff,
+    0xff,
+    0xff,
+    0,
+    0xef,
+  ];
+
+  @override
+  List<List<int>> schedule(DateTime now, List<StripAlarm> alarms) {
+    RangeError.checkValueInInterval(alarms.length, 0, alarmLimit);
+    if (alarms.length == 2 && alarms.first.on == alarms.last.on) {
+      throw ArgumentError.value(alarms, 'alarms', 'One timer per power state');
+    }
+    return [
+      if (alarms.isNotEmpty)
+        [
+          0x7e,
+          0x06,
+          0x83,
+          now.hour,
+          now.minute,
+          now.second,
+          now.weekday,
+          0,
+          0xef,
+        ],
+      _timer(true, alarms.where((alarm) => alarm.on).firstOrNull),
+      _timer(false, alarms.where((alarm) => !alarm.on).firstOrNull),
+    ];
+  }
+
+  List<int> _timer(bool on, StripAlarm? alarm) {
+    final minutes = alarm?.minutes ?? 0;
+    final days = alarm?.days ?? 0;
+    // The app stores Sunday in bit 0. Lotus stores it in bit 6.
+    final mask = (days >> 1) | ((days & 1) << 6);
+    return [
+      0x7e,
+      0x07,
+      0x82,
+      minutes ~/ 60,
+      minutes % 60,
+      0,
+      on ? 0 : 1,
+      alarm == null ? 0 : 0x80 | mask,
+      0xef,
+    ];
+  }
+}
+
+class LotusOa00 extends LotusMelkEffects implements SwitchableMicrophone {
+  LotusOa00(Profile profile) : super(profile, BleLamp.lotusOa00);
+
+  @override
+  int get musicModes => 8;
+
+  @override
+  List<int> microphone(bool on) => [
+    0x7e,
+    0x04,
+    0x07,
+    on ? 1 : 0,
+    0xff,
+    0xff,
+    0xff,
+    0,
+    0xef,
+  ];
+
+  @override
+  List<int> sound(int style) => [
+    0x7e,
+    0x05,
+    0x03,
+    0x80 + RangeError.checkValueInInterval(style, 0, musicModes - 1),
+    0x04,
+    0xff,
+    0xff,
+    0,
+    0xef,
+  ];
+
+  @override
+  List<int> sensitivity(int value) => [
+    0x7e,
+    0x04,
+    0x06,
+    RangeError.checkValueInInterval(value, 0, 100),
+    0xff,
+    0xff,
+    0xff,
+    0,
+    0xef,
+  ];
 }
 
 LedControllerProtocol protocol(Profile p) {
   final lamp = BleLamp.byName(p.advertised);
   if (lamp != null && lamp.driver == p.driver) return lamp.create(p);
   return p.driver == 'Generic RGB' ? GenericRgbProtocol(p) : LedDmxProtocol(p);
-}
-
-class CommandQueue {
-  int hz = 20;
-  Future<void> Function()? pending;
-  bool busy = false;
-  final void Function(Object) error;
-  CommandQueue(this.error);
-  void add(Future<void> Function() task) {
-    pending = task;
-    if (!busy) {
-      _run();
-    }
-  }
-
-  void clear() => pending = null;
-  Future<void> _run() async {
-    busy = true;
-    while (pending != null) {
-      final task = pending!;
-      pending = null;
-      try {
-        await task();
-      } catch (e) {
-        error(e);
-      }
-      await Future<void>.delayed(Duration(milliseconds: (1000 / hz).ceil()));
-    }
-    busy = false;
-  }
 }
 
 class StripAlarm {

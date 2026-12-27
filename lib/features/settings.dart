@@ -1,15 +1,14 @@
 part of '../app/app.dart';
 
 extension PreferencesView on View {
-  Widget section(List<Widget> children) => Material(
-    color: Theme.of(c).colorScheme.surfaceContainerLow,
-    borderRadius: BorderRadius.circular(22),
-    clipBehavior: Clip.antiAlias,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      child: Column(children: children),
+  Widget section(List<Widget> children) => _Surface(
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
     ),
   );
+
   void openStrip(Profile p) =>
       showDialog<void>(context: c, builder: (_) => StripSettings(p));
   Widget preference(
@@ -30,6 +29,39 @@ extension PreferencesView on View {
     },
   );
   List<Widget> settings() => [
+    ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: Stack(
+        children: [
+          const Positioned.fill(child: _AmberGlass()),
+          Material(
+            type: MaterialType.transparency,
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 12,
+              ),
+              leading: const _MigalkaMark(size: 44),
+              textColor: Colors.white,
+              iconColor: Colors.white,
+              title: Text(
+                'migalka',
+                style: Theme.of(c).textTheme.headlineSmall
+                    ?.copyWith(color: Colors.white),
+              ),
+              subtitle: Text(l.about),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => showAboutDialog(
+                context: c,
+                applicationName: 'migalka',
+                applicationIcon: const _MigalkaMark(size: 42),
+                applicationVersion: '1.1.0',
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
     heading(l.myStrips),
     section([
       if (s.devices.isEmpty)
@@ -88,16 +120,6 @@ extension PreferencesView on View {
     ]),
     heading(l.more),
     section([
-      ListTile(
-        leading: const Icon(Icons.info_outline),
-        title: Text(l.about),
-        trailing: const Text('1.0.0'),
-        onTap: () => showAboutDialog(
-          context: c,
-          applicationName: 'Migalka',
-          applicationVersion: '1.0.0',
-        ),
-      ),
       ListTile(
         leading: const Icon(Icons.code),
         title: Text(l.advanced),
@@ -229,9 +251,8 @@ class _StripSettingsState extends ConsumerState<StripSettings> {
       child: PopScope(
         canPop: !s.uploading,
         child: Scaffold(
-          appBar: _artBar(
+          appBar: _studioBar(
             context,
-            4,
             leading: const CloseButton(),
             title: Text(l.stripSettings),
           ),
@@ -495,11 +516,7 @@ class _StripSettingsState extends ConsumerState<StripSettings> {
                                   !mounted) {
                                 return;
                               }
-                              await s.disconnect(p);
-                              if (s.last == p.id) s.last = 'none';
-                              s.devices.remove(p);
-                              s.schedules.remove(p.id);
-                              s.changed();
+                              await s.forget(p);
                               if (context.mounted) Navigator.pop(context);
                             },
                       icon: const Icon(Icons.link_off),

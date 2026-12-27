@@ -47,6 +47,7 @@ app.*.map.json
 *.ipa
 *.jks
 *.keystore
+*.p12
 *.mobileprovision
 .env
 .env.*
@@ -55,6 +56,5 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Local tests are excluded from the source release
-/test/
+# Local iOS tests
 /ios/RunnerTests/

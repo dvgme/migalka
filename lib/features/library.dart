@@ -18,18 +18,11 @@ extension Library on View {
     final scheme = Theme.of(c).colorScheme;
     final light = scheme.brightness == Brightness.light;
     return Material(
-      color: light
-          ? (selected ? scheme.primaryContainer : Colors.white)
-          : const Color(0xff12162b),
+      color: selected ? scheme.primaryContainer : scheme.surfaceContainerLow,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
         side: BorderSide(
-          color: selected
-              ? scheme.primary
-              : light
-              ? scheme.outlineVariant
-              : Colors.white12,
-          width: selected ? 2 : 1,
+          color: selected ? scheme.primary : scheme.outlineVariant,
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -47,9 +40,13 @@ extension Library on View {
               ),
               const SizedBox(height: 5),
               Text(
-                label(m),
-                style: Theme.of(c).textTheme.labelMedium
-                    ?.copyWith(color: light ? scheme.onSurface : Colors.white),
+                m == Mode.custom ? l.customEffect : label(m),
+                style: Theme.of(c).textTheme.labelMedium?.copyWith(
+                  color: selected
+                      ? scheme.onPrimaryContainer
+                      : scheme.onSurface,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
                 textAlign: TextAlign.center,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
@@ -73,22 +70,24 @@ extension Library on View {
     ] else if (s.voice != null)
       brightness(),
     heading(l.appEffects),
-    for (int row = 0; row < 3; row++)
-      Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 8.0;
+        final minimumTileWidth = MediaQuery.textScalerOf(context).scale(102);
+        final columns = (constraints.maxWidth / (minimumTileWidth + gap))
+            .floor()
+            .clamp(1, 3);
+        final width = (constraints.maxWidth - gap * (columns - 1)) / columns;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
           children: [
-            for (final mode in Mode.values.skip(row * 3).take(3))
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: modeButton(mode),
-                ),
-              ),
+            for (final mode in Mode.values)
+              SizedBox(width: width, child: modeButton(mode)),
           ],
-        ),
-      ),
+        );
+      },
+    ),
     if (a.hardware == null && s.voice == null) ...[
       heading(l.speed),
       slider('×', a.speed, (v) {
@@ -165,6 +164,7 @@ extension Library on View {
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
+                  tooltip: l.favorite,
                   onPressed: () {
                     t.star = !t.star;
                     s.changed();

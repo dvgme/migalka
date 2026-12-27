@@ -42,7 +42,7 @@ class StripEffect {
   String get palette => code.substring(2);
 }
 
-// MELK-OC21 mode IDs are not interchangeable with LEDDMX-03.
+// MELK-OC21 and MELK-OA00 use a different mode catalog from LEDDMX-03.
 final melkCatalog = () {
   final codes = <String>[
     for (final e in catalog.take(54)) e.code,
@@ -76,3 +76,46 @@ final melkCatalog = () {
     const StripEffect(0, 'd07'),
   ];
 }();
+
+Map<String, int> _uniqueModesByCode(List<StripEffect> modes) {
+  final byCode = <String, int>{};
+  final duplicates = <String>{};
+  for (final mode in modes) {
+    if (byCode.containsKey(mode.code)) duplicates.add(mode.code);
+    byCode[mode.code] = mode.id;
+  }
+  return byCode..removeWhere((code, _) => duplicates.contains(code));
+}
+
+// Match only unambiguous combinations of animation, direction and palette.
+final _dmxModeByMelkMode = () {
+  final dmx = _uniqueModesByCode(catalog);
+  return {
+    for (final entry in _uniqueModesByCode(melkCatalog).entries)
+      if (dmx[entry.key] case final id?) entry.value: id,
+  };
+}();
+final _melkModeByDmxMode = {
+  for (final entry in _dmxModeByMelkMode.entries) entry.value: entry.key,
+};
+
+int? translateStripMode(
+  int id, {
+  required bool fromMelk,
+  required bool toMelk,
+}) {
+  if (fromMelk == toMelk) return id;
+  return (fromMelk ? _dmxModeByMelkMode : _melkModeByDmxMode)[id];
+}
+
+List<StripEffect> stripModeCatalog({required bool melk, required bool common}) {
+  if (melk) return common ? _commonMelkModes : melkCatalog;
+  return common ? _commonDmxModes : catalog;
+}
+
+final _commonMelkModes = melkCatalog
+    .where((mode) => _dmxModeByMelkMode.containsKey(mode.id))
+    .toList(growable: false);
+final _commonDmxModes = catalog
+    .where((mode) => _melkModeByDmxMode.containsKey(mode.id))
+    .toList(growable: false);

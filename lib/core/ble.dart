@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart' hide License;
 import 'package:flutter_blue_plus/flutter_blue_plus.dart' as f show License;
@@ -11,6 +12,18 @@ import 'protocol.dart';
 
 String hex(Iterable<int> b) =>
     b.map((x) => x.toRadixString(16).padLeft(2, '0')).join(' ').toUpperCase();
+
+bool isBusyWrite(Object error) => switch (error) {
+  PlatformException(code: 'writeCharacteristic', :final message) =>
+    message?.contains('ERROR_GATT_WRITE_REQUEST_BUSY') ?? false,
+  FlutterBluePlusException(
+    platform: ErrorPlatform.android,
+    function: 'writeCharacteristic',
+    code: 0x84,
+  ) =>
+    true,
+  _ => false,
+};
 
 class Endpoint {
   final String service, id, flags;

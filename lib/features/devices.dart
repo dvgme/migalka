@@ -1,5 +1,7 @@
 part of '../app/app.dart';
 
+enum _GroupAction { rename, update, remove }
+
 extension Devices on View {
   Widget connection(Profile p) => IconButton(
     tooltip: s.online(p) ? l.disconnect : l.connect,
@@ -18,6 +20,7 @@ extension Devices on View {
   );
   List<Widget> groupControls() {
     final ready = s.connected.where(s.controllable).toList();
+    final canSaveGroup = !s.busy && s.targets.where(s.controllable).length > 1;
     return [
       if (s.devices.length > 1 && s.devices.any((p) => !s.online(p)))
         FilledButton.tonalIcon(
@@ -42,23 +45,104 @@ extension Devices on View {
               contentPadding: EdgeInsets.zero,
               title: Text(p.name),
               value: s.selected.contains(p.id),
-              onChanged: (v) {
-                if (v == true) {
-                  s.select([...s.targets.where(s.controllable), p]);
-                } else if (s.grouped) {
-                  s.select(s.targets.where((x) => x != p));
-                }
-              },
+              onChanged: s.busy
+                  ? null
+                  : (v) {
+                      if (v == true) {
+                        s.select([...s.targets.where(s.controllable), p]);
+                      } else if (s.grouped) {
+                        s.select(s.targets.where((x) => x != p));
+                      }
+                    },
             ),
           TextButton(
-            onPressed: () => s.select(ready),
+            onPressed: s.busy ? null : () => s.select(ready),
             child: Text(l.selectAll),
           ),
         ]),
-        if (s.mixed) Text(l.mixedHint),
+        if (s.mixed && !s.supportsModes)
+          Text(l.mixedHint)
+        else if (s.mixedModeCatalogs)
+          Text(l.commonStripModes),
+      ],
+      if (s.groups.isNotEmpty || canSaveGroup) ...[
+        heading(l.savedGroups),
+        section([
+          for (final entry in s.groups.entries)
+            ListTile(
+              key: ValueKey(('group', entry.key)),
+              leading: const Icon(Icons.workspaces_outline),
+              title: Text(entry.key),
+              subtitle: Text(
+                s.devices
+                    .where((p) => entry.value.contains(p.id))
+                    .map((p) => p.name)
+                    .join(' · '),
+              ),
+              onTap: s.busy ? null : () => _openSavedGroup(entry.key),
+              trailing: PopupMenuButton<_GroupAction>(
+                enabled: !s.busy,
+                onSelected: (action) => _editGroup(entry.key, action),
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: _GroupAction.rename,
+                    child: Text(l.renameGroup),
+                  ),
+                  PopupMenuItem(
+                    value: _GroupAction.update,
+                    enabled: canSaveGroup,
+                    child: Text(l.updateGroup),
+                  ),
+                  PopupMenuItem(
+                    value: _GroupAction.remove,
+                    child: Text(l.delete),
+                  ),
+                ],
+              ),
+            ),
+          if (canSaveGroup)
+            TextButton.icon(
+              onPressed: () => _editGroup(null, _GroupAction.rename),
+              icon: const Icon(Icons.add),
+              label: Text(l.saveGroup),
+            ),
+        ]),
       ],
       if (s.busy) const LinearProgressIndicator(),
     ];
+  }
+
+  Future<void> _openSavedGroup(String name) async {
+    final connected = await s.openGroup(name);
+    if (c.mounted && !connected) {
+      ScaffoldMessenger.of(c)
+          .showSnackBar(SnackBar(content: Text(l.groupConnectionIncomplete)));
+    }
+  }
+
+  Future<void> _editGroup(String? name, _GroupAction action) async {
+    switch (action) {
+      case _GroupAction.rename:
+        final value = await ask(
+          l.groupName,
+          name ?? '',
+          valid: (v) => s.availableGroupName(v, current: name),
+        );
+        if (value == null || !c.mounted) return;
+        if (name == null) {
+          s.saveGroup(value);
+        } else {
+          s.renameGroup(name, value);
+        }
+      case _GroupAction.update:
+        if (name != null) s.saveGroup(name, replace: true);
+      case _GroupAction.remove:
+        if (name != null &&
+            await confirm('${l.delete} • $name?') &&
+            c.mounted) {
+          s.removeGroup(name);
+        }
+    }
   }
 
   Future<void> field(Profile p, bool service) async {
@@ -84,34 +168,69 @@ extension Devices on View {
     ...groupControls(),
     if (s.devices.isNotEmpty) heading(l.savedDevices),
     for (final p in s.devices)
-      ListTile(
+      Padding(
         key: ValueKey(p.id),
-        onTap: () => openStrip(p),
-        leading: Icon(
-          s.online(p) ? Icons.bluetooth_connected : Icons.light_outlined,
-        ),
-        title: Text(p.name),
-        subtitle: Text(s.online(p) ? l.connected : l.idle),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            connection(p),
-            IconButton(
-              tooltip: l.stripSettings,
-              onPressed: () => openStrip(p),
-              icon: const Icon(Icons.tune),
+        padding: const EdgeInsets.only(bottom: 8),
+        child: _Surface(
+          child: ListTile(
+            onTap: () => openStrip(p),
+            leading: _IconTile(
+              s.online(p) ? Icons.bluetooth_connected : Icons.light_outlined,
+              active: s.online(p),
             ),
-          ],
+            title: Text(p.name),
+            subtitle: Text(s.online(p) ? l.connected : l.idle),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                connection(p),
+                IconButton(
+                  tooltip: l.stripSettings,
+                  onPressed: () => openStrip(p),
+                  icon: const Icon(Icons.tune),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
-    heading(l.searchTitle),
-    toggle(l.filter, s.filter, (v) => s.filter = v),
-    FilledButton.icon(
-      onPressed: s.scanner.scanning || s.busy ? null : s.scanner.scan,
-      icon: const Icon(Icons.radar),
-      label: Text(l.scan),
+    _Surface(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              _IconTile(Icons.bluetooth_searching_rounded),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l.searchTitle,
+                      style: Theme.of(c).textTheme.titleMedium,
+                    ),
+                    Text(status, style: Theme.of(c).textTheme.bodySmall),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          toggle(l.filter, s.filter, (v) => s.filter = v),
+          FilledButton.icon(
+            onPressed: s.scanner.scanning || s.busy ? null : s.scanner.scan,
+            icon: const Icon(Icons.radar),
+            label: Text(l.scan),
+          ),
+          if (s.scanner.scanning) ...[
+            const SizedBox(height: 10),
+            const LinearProgressIndicator(),
+          ],
+        ],
+      ),
     ),
-    if (s.scanner.scanning) const LinearProgressIndicator(),
     for (final link in s.links.values)
       if (link.transport.error.isNotEmpty) Text(link.transport.error),
     if (s.scanner.error.isNotEmpty)

@@ -8,7 +8,9 @@ import 'package:flutter_riverpod/legacy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/ble.dart';
+import '../core/command_queue.dart';
 import '../core/protocol.dart';
+import '../features/catalog.dart';
 import '../features/effects.dart';
 
 final store = ChangeNotifierProvider<Studio>(
@@ -38,6 +40,9 @@ class Studio extends ChangeNotifier {
   final links = <String, StripLink>{};
   final selected = <String>{};
   final remembered = <String>{};
+  final groups = <String, Set<String>>{};
+  bool _connectingGroup = false;
+  Future<void> _modeWrite = Future<void>.value();
   int hz = 20;
   bool get auto => scanner.enabled;
   set auto(bool enabled) {
@@ -56,12 +61,16 @@ class Studio extends ChangeNotifier {
       ? scanner
       : links[targets.first.id]!.transport;
   bool online(Profile p) => links[p.id]?.transport.active == p;
-  bool get busy => uploading || links.values.any((l) => l.transport.busy);
+  bool get busy =>
+      _connectingGroup ||
+      uploading ||
+      links.values.any((l) => l.transport.busy);
   bool get grouped => targets.length > 1;
+  bool get controlsGroupBrightness => selected.length > 1;
   bool get mixed => targets.map((p) => p.driver).toSet().length > 1;
   void clearQueues() {
     for (final link in links.values) {
-      link.queue.clear();
+      link.invalidate();
     }
   }
 
@@ -76,38 +85,90 @@ class Studio extends ChangeNotifier {
     final list = profiles.where(online).toList();
     if (list.isEmpty || uploading) return;
     stop();
-    for (final link in links.values) {
-      link.invalidate();
-    }
     selected
       ..clear()
       ..addAll(list.map((p) => p.id));
     last = list.first.id;
+    _showLight(list.first);
     power = true;
     changed();
+  }
+
+  void _showLight(Profile p) {
+    scene.value = p.lastColor ?? scene.value;
+    scene.level = p.lastLevel ?? scene.level;
+  }
+
+  bool availableGroupName(String name, {String? current}) =>
+      name.isNotEmpty &&
+      !groups.keys.any(
+        (key) => key != current && key.toLowerCase() == name.toLowerCase(),
+      );
+
+  void saveGroup(String name, {bool replace = false}) {
+    final allowed = replace
+        ? groups.containsKey(name)
+        : availableGroupName(name);
+    final members = targets.where(controllable).map((p) => p.id).toSet();
+    if (busy || !allowed || members.length < 2) return;
+    groups[name] = members;
+    changed();
+  }
+
+  void renameGroup(String current, String name) {
+    if (busy || !availableGroupName(name, current: current)) return;
+    final members = groups.remove(current);
+    if (members == null) return;
+    groups[name] = members;
+    changed();
+  }
+
+  void removeGroup(String name) {
+    if (!busy && groups.remove(name) != null) changed();
+  }
+
+  Future<bool> openGroup(String name) async {
+    final ids = groups[name];
+    if (busy || ids == null) return false;
+    final members = devices.where((p) => ids.contains(p.id)).toList();
+    _connectingGroup = true;
+    notifyListeners();
+    try {
+      for (final p in members) {
+        if (scanner.dead || !scanner.foreground) return false;
+        if (!online(p)) await connect(p, restoring: true);
+      }
+      if (scanner.dead || !scanner.foreground) return false;
+      final ready = members.where(controllable).toList();
+      if (ready.isNotEmpty) select(ready);
+      return ready.length == ids.length;
+    } finally {
+      _connectingGroup = false;
+      if (!scanner.dead) changed();
+    }
   }
 
   void _update(StripLink link, Profile p) {
     final t = link.transport;
     if (links[p.id] != link || scanner.dead) return;
     if (t.active != null && !devices.contains(p)) devices.add(p);
-    if (t.active != null &&
+    if (!_connectingGroup &&
+        t.active != null &&
         remembered.contains(p.id) &&
         targets.isEmpty &&
         !devices.any((x) => x.auto && selected.contains(x.id))) {
       selected.add(p.id);
     }
-    if (t.active != null && !remembered.contains(p.id)) {
-      remembered.add(p.id);
-
-      if (selected.isEmpty || !controllable(p)) {
-        select([p]);
-      } else if (controllable(p) && targets.every(controllable)) {
-        select([...targets, p]);
-      } else {
-        select([p]);
+    if (t.active != null && remembered.add(p.id)) {
+      if (!_connectingGroup) {
+        if (selected.isEmpty || !controllable(p)) {
+          select([p]);
+        } else if (targets.every(controllable)) {
+          select([...targets, p]);
+        } else {
+          select([p]);
+        }
       }
-
       save();
     }
     if (t.active == null) link.invalidate();
@@ -147,7 +208,9 @@ class Studio extends ChangeNotifier {
     selected.remove(p.id);
     remembered.remove(p.id);
     if (targets.isEmpty && connected.isNotEmpty) {
-      selected.add(connected.first.id);
+      final next = connected.first;
+      selected.add(next.id);
+      _showLight(next);
     }
     last = targets.firstOrNull?.id ?? 'none';
     if (targets.isEmpty) stop();
@@ -158,9 +221,25 @@ class Studio extends ChangeNotifier {
     save();
   }
 
+  Future<void> forget(Profile p) async {
+    await disconnect(p);
+    if (scanner.dead) return;
+    devices.remove(p);
+    selected.remove(p.id);
+    remembered.remove(p.id);
+    schedules.remove(p.id);
+    if (last == p.id) last = 'none';
+    for (final ids in groups.values) {
+      ids.remove(p.id);
+    }
+    groups.removeWhere((_, ids) => ids.length < 2);
+    changed();
+    save();
+  }
+
   Future<void> restoreLinks() async {
     for (final p in devices.toList()) {
-      if (scanner.dead || !auto) return;
+      if (scanner.dead || _connectingGroup || !auto) return;
       if (p.auto && (remembered.contains(p.id) || last == p.id)) {
         await connect(p, restoring: true);
       }
@@ -203,11 +282,20 @@ class Studio extends ChangeNotifier {
         remembered.addAll(List<String>.from(j['connected'] ?? [last]));
         selected.addAll(List<String>.from(j['selected'] ?? [last]));
         devices = [for (final p in j['devices']) Profile.from(p)];
+        final deviceIds = devices.map((p) => p.id).toSet()..remove('demo');
+        for (final entry in (j['groups'] as Json? ?? {}).entries) {
+          final ids = Set<String>.from(entry.value).intersection(deviceIds);
+          if (ids.length > 1) groups[entry.key] = ids;
+        }
         scenes = [for (final s in j['scenes']) Scene.from(s)];
         if (restore) {
           scene = Scene.from(j['scene'])
             ..mode = Mode.solid
             ..hardware = null;
+          final lastStrip = devices.where((p) => p.id == last).firstOrNull;
+          if (lastStrip != null && selected.contains(lastStrip.id)) {
+            _showLight(lastStrip);
+          }
         }
       }
     } catch (e) {
@@ -243,10 +331,6 @@ class Studio extends ChangeNotifier {
     scene.mode = Mode.solid;
     scene.hardware = null;
     voice = null;
-    for (final link in links.values) {
-      link.sentVoice = null;
-      link.sentMode = null;
-    }
   }
 
   Endpoint? endpoint(Profile p, VerifiedBleProtocol driver) {
@@ -264,6 +348,28 @@ class Studio extends ChangeNotifier {
     return driver is VerifiedBleProtocol && endpoint(p, driver) != null;
   }
 
+  int outputBrightness(Profile p) {
+    if (!power) return 0;
+    final level = controlsGroupBrightness
+        ? scene.level * p.groupBrightness / 100
+        : scene.level;
+    return p.brightness(level);
+  }
+
+  void setGroupBrightness(Profile p, int value) {
+    if (!controlsGroupBrightness ||
+        !selected.contains(p.id) ||
+        !controllable(p) ||
+        uploading) {
+      return;
+    }
+    final previous = p.groupBrightness;
+    p.groupBrightness = value;
+    if (p.groupBrightness == previous) return;
+    render(only: p);
+    changed();
+  }
+
   final favorites = <int>{};
   int sensitivity = 50;
   int? voice;
@@ -272,8 +378,7 @@ class Studio extends ChangeNotifier {
   Future<bool> applyStrip(Profile p, int pixels, String order) async {
     final d = protocol(p);
     if (d is! EffectProtocol || !online(p) || uploading) return false;
-    final packet = d.configureStrip(pixels, order);
-    final ok = await _transfer(p, (_) => [packet]);
+    final ok = await _transfer(p, d, () => [d.configureStrip(pixels, order)]);
     if (ok) {
       p.pixels = p.appliedPixels = pixels;
       p.stripOrder = p.appliedOrder = order;
@@ -284,11 +389,9 @@ class Studio extends ChangeNotifier {
   }
 
   Future<bool> upload(Profile p, List<StripAlarm> alarms) async {
-    if (grouped || protocol(p) is! LedDmx03) return false;
-    final ok = await _transfer(
-      p,
-      (d) => (d as LedDmx03).schedule(DateTime.now(), alarms),
-    );
+    final d = scheduleController;
+    if (d == null || ble.active != p) return false;
+    final ok = await _transfer(p, d, () => d.schedule(DateTime.now(), alarms));
     if (ok) {
       schedules[p.id] = List.of(alarms);
       save();
@@ -298,32 +401,30 @@ class Studio extends ChangeNotifier {
 
   Future<bool> _transfer(
     Profile p,
-    List<List<int>> Function(EffectProtocol) packets,
+    VerifiedBleProtocol driver,
+    List<List<int>> Function() packets,
   ) async {
-    final d = protocol(p);
     final link = links[p.id];
     if (link == null) return false;
     final ble = link.transport, queue = link.queue;
-    if (uploading || ble.active != p || d is! EffectProtocol) return false;
-    final e = endpoint(p, d);
+    if (_connectingGroup || uploading || ble.active != p) return false;
+    final e = endpoint(p, driver);
     if (e == null) return false;
+    final fast = writeWithoutResponse(e, driver)!;
+    bool valid() =>
+        ble.foreground && ble.active == p && endpoint(p, driver) == e;
     uploading = true;
     timer?.cancel();
     clearQueues();
     notifyListeners();
     try {
-      while (queue.busy) {
-        await Future<void>.delayed(const Duration(milliseconds: 40));
-      }
-      for (final packet in packets(d)) {
-        if (!ble.foreground || ble.active != p || endpoint(p, d) != e) {
-          return false;
-        }
-        await ble.send(e, packet, d.withoutResponse);
+      await queue.idle;
+      for (final packet in packets()) {
+        if (!valid()) return false;
+        await ble.send(e, packet, fast);
         await Future<void>.delayed(const Duration(milliseconds: 300));
       }
-
-      return true;
+      return valid();
     } catch (error) {
       ble.fail(error);
       return false;
@@ -337,169 +438,257 @@ class Studio extends ChangeNotifier {
   }
 
   void listenToMusic(int style) {
-    if (!supportsModes) return;
+    if (style < 0 || style >= musicModes) return;
     stop();
     voice = style;
     power = true;
-    render();
+    render(replaceable: false);
     changed();
   }
 
-  bool get melk => ble.active != null && protocol(ble.active!) is MelkProtocol;
-  bool get supportsModes =>
-      canControl && !mixed && protocol(ble.active!) is EffectProtocol;
+  LedControllerProtocol? get _activeProtocol {
+    final p = ble.active;
+    return p == null ? null : protocol(p);
+  }
 
-  void render({Profile? only}) {
+  bool get melk => switch (_activeProtocol) {
+    BuiltInEffects(:final usesMelkModes) => usesMelkModes,
+    _ => false,
+  };
+  bool get supportsModes =>
+      canControl && targets.every((p) => protocol(p) is BuiltInEffects);
+  bool get mixedModeCatalogs {
+    final primaryMelk = melk;
+    return targets
+        .map(protocol)
+        .whereType<BuiltInEffects>()
+        .any((driver) => driver.usesMelkModes != primaryMelk);
+  }
+
+  List<StripEffect> get stripModes =>
+      stripModeCatalog(melk: melk, common: mixedModeCatalogs);
+
+  int? get activeStripMode {
+    final id = scene.hardware;
+    return id == null
+        ? null
+        : translateStripMode(id, fromMelk: scene.melk, toMelk: melk);
+  }
+
+  bool canPlayStripMode(Scene preset) {
+    final hardware = preset.hardware;
+    if (hardware == null || !supportsModes) return false;
+    final primaryMelk = melk, common = mixedModeCatalogs;
+    if (!common && preset.melk != primaryMelk) return false;
+    final id = translateStripMode(
+      hardware,
+      fromMelk: preset.melk,
+      toMelk: primaryMelk,
+    );
+    return stripModeCatalog(
+      melk: primaryMelk,
+      common: common,
+    ).any((mode) => mode.id == id);
+  }
+
+  int get musicModes {
+    final driver = _activeProtocol;
+    return canControl && !mixed && driver is ControllerMusic
+        ? driver.musicModes
+        : 0;
+  }
+
+  bool get supportsMusic => musicModes > 0;
+  ControllerSchedule? get scheduleController {
+    final driver = _activeProtocol;
+    return canControl && !grouped && driver is ControllerSchedule
+        ? driver
+        : null;
+  }
+
+  void render({Profile? only, bool replaceable = true}) {
     if (!scanner.foreground || uploading) return;
     final frame = engine.frame(scene, clock.elapsedMilliseconds / 1000);
     for (final p in targets.toList()) {
       if (only != null && only != p) continue;
       if (!controllable(p)) continue;
-      _sendFrame(p, frame);
+      _sendFrame(p, frame, replaceable: replaceable);
     }
   }
 
-  void _sendFrame(Profile p, int frame) {
+  Future<bool> _writeStripMode(Future<bool> Function() writeMode) async {
+    // Keep effect writes to different controllers in order, even when a write fails.
+    final previous = _modeWrite;
+    final done = Completer<void>();
+    _modeWrite = done.future;
+    try {
+      await previous;
+      return await writeMode();
+    } finally {
+      done.complete();
+    }
+  }
+
+  void _sendFrame(Profile p, int frame, {required bool replaceable}) {
     final link = links[p.id]!, driver = protocol(p);
+    if (driver is! VerifiedBleProtocol) return;
+    final e = endpoint(p, driver);
+    if (e == null) return;
     final ble = link.transport, queue = link.queue;
+    final fast = writeWithoutResponse(e, driver)!;
     queue.hz = driver is LotusRgb ? hz.clamp(1, 10) : hz;
     final epoch = link.epoch;
-    final on = power && scene.level > 0;
-    final level = on ? p.brightness(scene.level) : 0;
-    final hardware = scene.hardware,
-        speed = scene.speed,
+    final level = outputBrightness(p);
+    final on = level > 0, groupBrightness = controlsGroupBrightness;
+    final mode = scene.hardware;
+    final modeDriver = driver is BuiltInEffects ? driver : null;
+    final hardware = mode != null && modeDriver != null
+        ? translateStripMode(
+            mode,
+            fromMelk: scene.melk,
+            toMelk: modeDriver.usesMelkModes,
+          )
+        : null;
+    if (mode != null && hardware == null) return;
+    final speed = scene.speed,
         reverse = scene.reverse,
-        soundMode = voice;
-    queue.add(() async {
-      if (link.epoch != epoch || ble.active != p || !ble.foreground) return;
-      if (driver is VerifiedBleProtocol) {
-        final e = endpoint(p, driver);
-        if (e != null) {
-          final fast = writeWithoutResponse(e, driver)!;
-          bool valid() =>
-              link.epoch == epoch &&
-              selected.contains(p.id) &&
-              ble.active == p &&
-              ble.foreground &&
-              endpoint(p, driver) == e &&
-              (power && scene.level > 0) == on &&
-              scene.hardware == hardware &&
-              voice == soundMode &&
-              !uploading;
-          Future<void> write(List<int> data) async {
-            await ble.send(e, data, fast);
-            await Future<void>.delayed(
-              Duration(milliseconds: (1000 / queue.hz).ceil()),
-            );
-          }
+        soundMode = voice,
+        soundSensitivity = sensitivity;
+    bool valid() =>
+        link.epoch == epoch &&
+        selected.contains(p.id) &&
+        ble.active == p &&
+        ble.foreground &&
+        endpoint(p, driver) == e &&
+        !uploading;
+    Future<bool> write(List<int> data) => queue.write(
+      () => ble.send(e, data, fast),
+      valid: valid,
+      retryOn: isBusyWrite,
+    );
 
-          if (!valid()) return;
-          if (link.sentPower != on) {
-            link.sentPower = null;
-            await write(driver.power(on));
-            if (!valid()) return;
-            link.sentPower = on;
-            link.sentLevel = null;
-            link.lastColor = null;
-            link.micEnabled = null;
-            link.sentVoice = null;
-            link.sentMode = null;
-          }
-          if (!on) return;
-          if (driver is MelkProtocol &&
-              link.micEnabled != (soundMode != null)) {
-            await write(driver.microphone(soundMode != null));
-            if (!valid()) return;
-            link.micEnabled = soundMode != null;
-            link.sentVoice = null;
-            link.lastColor = null;
-          }
-          if (soundMode != null && driver is EffectProtocol) {
-            if (link.sentVoice != soundMode) {
-              link.sentLevel = null;
-              await write(driver.sound(soundMode));
-              if (!valid()) return;
-              link.sentVoice = soundMode;
-            }
-            await ble.send(e, driver.sensitivity(sensitivity), fast);
-            return;
-          }
-          if (hardware != null) {
-            if (driver is! EffectProtocol ||
-                scene.melk != (driver is MelkProtocol)) {
-              return;
-            }
-            link.lastColor = null;
-            if (link.sentMode != hardware) {
-              await write(driver.effect(hardware));
-              if (!valid()) return;
-              link.sentMode = hardware;
-              link.sentLevel = null;
-              link.sentSpeed = null;
-              link.sentReverse = null;
-            }
-            if (link.sentLevel != level) {
-              link.sentLevel = null;
-              await write(driver.modeLevel(level));
-              if (!valid()) return;
-              link.sentLevel = level;
-            }
-            if (link.sentSpeed != speed) {
-              await write(driver.speed(speed));
-              if (!valid()) return;
-              link.sentSpeed = speed;
-            }
-            if (driver is LedDmx03 &&
-                reverse != null &&
-                link.sentReverse != reverse) {
-              await ble.send(e, driver.direction(reverse), fast);
-              link.sentReverse = reverse;
-            }
-            return;
-          }
-          if (driver is HardwareBrightness) {
-            if (link.sentMode != null) {
-              link.sentLevel = null;
-              link.lastColor = null;
-            }
-            link.sentMode = null;
-            final packet = driver.encode(level == 0 ? 0 : frame, level);
-            if (!listEquals(link.lastColor, packet)) {
-              await write(packet);
-              if (!valid()) return;
-              link.lastColor = packet;
-            }
-            if (link.sentLevel != level) {
-              await ble.send(e, driver.modeLevel(level), fast);
-              if (!valid()) return;
-              link.sentLevel = level;
-            }
-            return;
-          }
-          link.sentMode = null;
-          // Clear dimming left by a hardware effect once, then vary RGB only.
-          if (driver is LedDmx03 && link.sentLevel != 100) {
-            await write(driver.modeLevel(100));
-            if (!valid()) return;
-            link.sentLevel = 100;
-          }
-          await ble.send(e, driver.encode(frame, level), fast);
-        }
+    Future<bool> writeModeLevel(BuiltInEffects driver) async {
+      if (link.sentLevel == level) return true;
+      link.sentLevel = null;
+      if (!await write(driver.modeLevel(level))) return false;
+      link.sentLevel = level;
+      return true;
+    }
+
+    queue.add(() async {
+      if (!valid()) return;
+      if (link.sentPower != on) {
+        link.sentPower = null;
+        if (!await write(driver.power(on))) return;
+        link.sentPower = on;
+        link.sentLevel = null;
+        link.lastColor = null;
+        link.micEnabled = null;
+        link.sentVoice = null;
+        link.sentMode = null;
       }
-    });
+      if (!on) return;
+      if (driver is SwitchableMicrophone &&
+          link.micEnabled != (soundMode != null)) {
+        if (!await write(driver.microphone(soundMode != null))) return;
+        link.micEnabled = soundMode != null;
+        link.sentVoice = null;
+        link.lastColor = null;
+      }
+      if (soundMode != null && driver is ControllerMusic) {
+        if (link.sentVoice != soundMode) {
+          link.sentLevel = null;
+          if (!await write(driver.sound(soundMode))) return;
+          link.sentVoice = soundMode;
+        }
+        if (groupBrightness &&
+            modeDriver != null &&
+            !await writeModeLevel(modeDriver)) {
+          return;
+        }
+        await write(driver.sensitivity(soundSensitivity));
+        return;
+      }
+      if (hardware != null && modeDriver != null) {
+        link.lastColor = null;
+        if (link.sentMode != hardware) {
+          if (!await _writeStripMode(
+            () => write(modeDriver.effect(hardware)),
+          )) {
+            return;
+          }
+          link.sentMode = hardware;
+          link.sentLevel = null;
+          link.sentSpeed = null;
+          link.sentReverse = null;
+        }
+        if (!await writeModeLevel(modeDriver)) return;
+        if (link.sentSpeed != speed) {
+          if (!await write(modeDriver.speed(speed))) return;
+          link.sentSpeed = speed;
+        }
+        if (driver is LedDmx03 &&
+            reverse != null &&
+            link.sentReverse != reverse) {
+          if (!await write(driver.direction(reverse))) return;
+          link.sentReverse = reverse;
+        }
+        return;
+      }
+      if (driver is HardwareBrightness) {
+        if (link.sentMode != null) {
+          link.sentLevel = null;
+          link.lastColor = null;
+        }
+        link.sentMode = null;
+        final packet = driver.encode(frame, level);
+        if (!listEquals(link.lastColor, packet)) {
+          if (!await write(packet)) return;
+          link.lastColor = packet;
+        }
+        if (link.sentLevel != level && await write(driver.modeLevel(level))) {
+          link.sentLevel = level;
+        }
+        return;
+      }
+      link.sentMode = null;
+      // Clear dimming left by a hardware effect once, then vary RGB only.
+      if (driver is LedDmx03 && link.sentLevel != 100) {
+        if (!await write(driver.modeLevel(100))) return;
+        link.sentLevel = 100;
+      }
+      await write(driver.encode(frame, level));
+    }, replaceable: replaceable);
   }
 
   void tap() {
     if (haptic) HapticFeedback.selectionClick();
   }
 
-  void change({int? value, Mode? mode, Scene? preset}) {
+  void togglePower() {
+    power = !power;
+    change(mode: Mode.solid, rememberLight: power);
+  }
+
+  void change({
+    int? value,
+    Mode? mode,
+    Scene? preset,
+    bool rememberLight = true,
+  }) {
+    if (preset != null &&
+        preset.hardware != null &&
+        !canPlayStripMode(preset)) {
+      return;
+    }
+    final replaceable = mode == null && preset == null;
     voice = null;
     if (mode != null || value != null) {
       scene.hardware = null;
     }
     if (preset != null) {
       scene = Scene.from(preset.toJson());
+      if (scene.hardware != null && mixedModeCatalogs) scene.reverse = false;
       mode = scene.mode;
       power = true;
     }
@@ -520,7 +709,13 @@ class Studio extends ChangeNotifier {
         );
       }
     }
-    render();
+    if (rememberLight) {
+      for (final p in targets.where(controllable)) {
+        p.lastColor = scene.value;
+        p.lastLevel = scene.level;
+      }
+    }
+    render(replaceable: replaceable);
     changed();
   }
 
@@ -552,6 +747,7 @@ class Studio extends ChangeNotifier {
             'auto': auto,
             'connected': remembered.toList(),
             'selected': selected.toList(),
+            'groups': groups.map((name, ids) => MapEntry(name, ids.toList())),
             'hz': hz,
             'last': last,
             'devices': devices,
